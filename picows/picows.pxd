@@ -75,7 +75,7 @@ cdef class MemoryBuffer:
 
 cdef class WSFrame:
     cdef:
-        bytes _payload_obj # Used only for testing as data storage instead of actual read buffer
+        bytes _payload_obj # Owns decoded or test data when payload_ptr points outside the read buffer
         char* payload_ptr
         readonly Py_ssize_t payload_size
         readonly Py_ssize_t tail_size

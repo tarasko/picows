@@ -156,7 +156,6 @@ class _PerMessageDeflate:
 
     @cython.ccall
     def decode_frame(self, frame: WSFrame, max_length: cython.Py_ssize_t) -> bytes:
-        data: bytes
         data2: bytes
 
         if frame.msg_type == WSMsgType.CONTINUATION:
@@ -175,7 +174,7 @@ class _PerMessageDeflate:
                 self._decoder = _zlib_decompressobj(wbits=self.remote_max_window_bits)
 
         try:
-            data = self._decoder.decompress(frame.get_payload_as_memoryview(), max_length)
+            data: bytes = self._decoder.decompress(frame.get_payload_as_memoryview(), max_length)
             if max_length > 0:
                 max_length -= len(data)
 

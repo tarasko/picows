@@ -18,6 +18,7 @@ from cpython.mem cimport PyMem_Malloc, PyMem_Realloc, PyMem_Free
 from cpython.buffer cimport PyBUF_WRITE, PyBUF_READ, PyBUF_SIMPLE, PyObject_GetBuffer, PyBuffer_Release
 from cpython.unicode cimport PyUnicode_FromStringAndSize, PyUnicode_DecodeASCII, PyUnicode_AsUTF8String
 from cpython.pythread cimport PyThread_get_thread_ident
+from cpython.pyport cimport PY_SSIZE_T_MAX
 
 from libc.string cimport memmove, memcpy
 from libc.stdlib cimport rand
@@ -1237,6 +1238,10 @@ cdef class WSProtocol(WSProtocolBase, asyncio.BufferedProtocol):
 
         bytes _websocket_key_b64
         Py_ssize_t _max_frame_size
+        bint _offer_deflate
+        object _deflate
+        bint _fragmented
+        bint _compressed
 
         bint _enable_auto_pong
         bint _enable_auto_ping
@@ -1279,7 +1284,8 @@ cdef class WSProtocol(WSProtocolBase, asyncio.BufferedProtocol):
                  enable_auto_pong,
                  max_frame_size,
                  extra_headers,
-                 read_buffer_init_size):
+                 read_buffer_init_size,
+                 offer_deflate=False):
         self.transport = None
         self.listener = None
 
@@ -1301,6 +1307,7 @@ cdef class WSProtocol(WSProtocolBase, asyncio.BufferedProtocol):
 
         self._websocket_key_b64 = b64encode(os.urandom(16))
         self._max_frame_size = max_frame_size
+        self._offer_deflate = offer_deflate
 
         self._enable_auto_pong = enable_auto_pong
         self._enable_auto_ping = enable_auto_ping
@@ -1533,6 +1540,15 @@ cdef class WSProtocol(WSProtocolBase, asyncio.BufferedProtocol):
                 if self._state == WSParserState.WAIT_UPGRADE_RESPONSE:
                     # Upgrade response hasn't fully arrived yet
                     return False
+                if self._offer_deflate:
+                    extensions = response.headers.getall("Sec-WebSocket-Extensions", [])
+                    if extensions:
+                        from .websockets.asyncio.connection import _PerMessageDeflate
+                        from .websockets.exceptions import InvalidHandshake
+                        try:
+                            self._deflate = _PerMessageDeflate.from_response_header(", ".join(extensions))
+                        except (InvalidHandshake, ValueError) as ex:
+                            raise WSHandshakeError(str(ex), response=response) from ex
                 try:
                     self.listener = self._listener_factory(self.transport.request, response)
                 except TypeError as ex:
@@ -1753,6 +1769,33 @@ cdef class WSProtocol(WSProtocolBase, asyncio.BufferedProtocol):
             self.transport.send_close(WSCloseCode.PROTOCOL_ERROR)
             self._loop.call_later(_DISCONNECT_AFTER_ERROR_DELAY, self.transport.disconnect)
 
+    cdef inline NoResult _decode_deflate(self, WSFrame frame) except NoResult.EXC:
+        cdef Py_ssize_t limit
+        cdef bytes payload
+        if frame.rsv2 or frame.rsv3 or (frame.rsv1 and (
+                self._deflate is None or frame.msg_type not in (WSMsgType.TEXT, WSMsgType.BINARY))):
+            raise WSProtocolError(WSCloseCode.PROTOCOL_ERROR, "unexpected reserved bit")
+        if frame.msg_type in (WSMsgType.PING, WSMsgType.PONG, WSMsgType.CLOSE):
+            return NoResult.SUCCESS
+        if (frame.msg_type == WSMsgType.CONTINUATION) != self._fragmented:
+            raise WSProtocolError(WSCloseCode.PROTOCOL_ERROR, "invalid continuation sequence")
+        if not self._fragmented:
+            self._compressed = frame.rsv1
+        self._fragmented = not frame.fin
+        if self._compressed:
+            # One extra byte distinguishes an exact fit from truncated output.
+            limit = self._max_frame_size
+            if limit < PY_SSIZE_T_MAX:
+                limit += 1
+            payload = self._deflate.decode_frame(frame, limit)
+            if len(payload) > self._max_frame_size:
+                raise WSProtocolError(WSCloseCode.MESSAGE_TOO_BIG, "decoded frame too large")
+            frame._payload_obj = payload
+            frame.payload_ptr = PyBytes_AS_STRING(payload)
+            frame.payload_size = len(payload)
+            frame.rsv1 = 0
+        return NoResult.SUCCESS
+
     cdef inline WSFrame _get_next_frame_impl(self): #  -> Optional[WSFrame]
         """Return the next frame from the socket."""
         cdef:
@@ -1899,6 +1942,9 @@ cdef class WSProtocol(WSProtocolBase, asyncio.BufferedProtocol):
             self._f_curr_state_start_pos += self._f_payload_length
             self._f_curr_frame_start_pos = self._f_curr_state_start_pos
             self._state = WSParserState.READ_HEADER
+
+            if self._offer_deflate:
+                self._decode_deflate(frame)
 
             if cython.unlikely(frame.msg_type == WSMsgType.CLOSE):
                 close_code = frame.get_close_code()

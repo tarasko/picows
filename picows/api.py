@@ -6,10 +6,12 @@ from logging import Logger, LoggerAdapter, getLogger
 from ssl import SSLContext
 from typing import Any, Awaitable, Callable, Optional, Union, cast, TYPE_CHECKING
 
+from multidict import CIMultiDict
+
 from .proxy import (ConnectedTransport, WSSocketFactory,
                     connect_through_optional_proxy)
 from .common import (WSHeadersLike, WSUpgradeRequest, WSUpgradeResponse,
-                     WSUpgradeResponseWithListener, WSHandshakeError)
+                     WSUpgradeResponseWithListener, WSHandshakeError, add_extra_headers)
 from .picows import (WSListener, WSTransport, WSAutoPingStrategy,   # type: ignore [attr-defined]
                      WSProtocol)
 from .url import parse_url, WSParsedURL
@@ -88,6 +90,7 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
                      enable_auto_pong: bool = True,
                      max_frame_size: int = 10 * 1024 * 1024,
                      extra_headers: Optional[WSHeadersLike] = None,
+                     compression: Optional[str] = None,
                      max_redirects: int = 5,
                      proxy: Optional[str] = None,
                      proxy_ssl_context: Optional[SSLContext] = None,
@@ -143,6 +146,12 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
         If enabled, picows will automatically reply to incoming PING frames.
     :param max_frame_size:
         * Maximum allowed frame size. Disconnect will be initiated if client receives a frame that is bigger than max size.
+    :param compression:
+        Set to ``"deflate"`` to offer permessage-deflate for incoming messages.
+        If accepted, :any:`WSListener.on_ws_frame` receives decoded fragments with
+        RSV1 cleared. A fragment may decode to zero bytes. ``max_frame_size`` limits
+        both wire and decoded bytes per frame. Outgoing messages remain uncompressed.
+        The default ``None`` leaves extension handling to the listener.
     :param extra_headers:
         Arbitrary HTTP headers to add to the handshake request.
         ``Host`` is treated specially: it replaces the value generated from
@@ -190,6 +199,16 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
         "invalid value of auto_ping_strategy parameter"
     assert _HAS_AIOFASTNET or use_aiofastnet != True, "use_aiofastnet==True, but aiofastnet package is not installed"
 
+    if compression is not None:
+        if compression != "deflate":
+            raise ValueError("compression must be None or 'deflate'")
+        headers: CIMultiDict[str] = CIMultiDict()
+        add_extra_headers(headers, extra_headers)
+        if "Sec-WebSocket-Extensions" in headers:
+            raise ValueError("cannot combine compression with a Sec-WebSocket-Extensions header")
+        headers["Sec-WebSocket-Extensions"] = "permessage-deflate; client_max_window_bits"
+        extra_headers = headers
+
     if use_aiofastnet is None:
         use_aiofastnet = _HAS_AIOFASTNET
 
@@ -235,7 +254,8 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
                 enable_auto_pong,
                 max_frame_size,
                 extra_headers,
-                read_buffer_init_size
+                read_buffer_init_size,
+                compression is not None
             )
 
         try:

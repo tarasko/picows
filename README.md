@@ -119,9 +119,11 @@ Since a message can span multiple frames, it is up to the user to decide the mos
 effective strategy for concatenating them. Each frame object includes additional low-level
 details about the current parser state, which may help to further optimize the behavior of the user's application.
 
-The Core API doesn't offer high-level features like permessage-deflate extension support
-or an async iterator interface for reading. These features are often not required in real-world
-applications, significantly slow down the data path, and make a true zero-copy interface impossible.
+Pass `compression="deflate"` to `ws_connect` to offer permessage-deflate.
+If the server accepts, `WSListener.on_ws_frame` receives decoded fragments
+with RSV1 cleared. Fragment boundaries stay intact, so a fragment may yield
+an empty payload. Inflation allocates a new buffer for each compressed frame.
+The default leaves frames untouched. Outgoing frames stay uncompressed.
 
 
 #### Client
