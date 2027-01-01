@@ -159,9 +159,6 @@ class _PerMessageDeflate:
         # max_length == 0 means that no limit will be enforced.
         # The caller is responsible for setting the right value when limit must be enforced.
 
-        data: bytes
-        data2: bytes
-
         if frame.msg_type == WSMsgType.CONTINUATION:
             if frame.rsv1:
                 raise WSProtocolError(WSCloseCode.PROTOCOL_ERROR, "unexpected rsv1 on continuation frame")
@@ -178,7 +175,7 @@ class _PerMessageDeflate:
                 self._decoder = _zlib_decompressobj(wbits=self.remote_max_window_bits)
 
         try:
-            data = self._decoder.decompress(frame.get_payload_as_memoryview(), max_length)
+            data: bytes = self._decoder.decompress(frame.get_payload_as_memoryview(), max_length)
             if max_length > 0:
                 max_length -= len(data)
 
@@ -192,7 +189,7 @@ class _PerMessageDeflate:
                     max_length = 1
 
             if frame.fin:
-                data2 = self._decoder.decompress(_empty_uncompressed_block, max_length)
+                data2: bytes = self._decoder.decompress(_empty_uncompressed_block, max_length)
                 if data2:
                     data += data2
         except zlib.error as exc:
