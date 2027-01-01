@@ -156,8 +156,8 @@ class _PerMessageDeflate:
 
     @cython.ccall
     def decode_frame(self, frame: WSFrame, max_length: cython.Py_ssize_t) -> bytes:
-        data: bytes
-        data2: bytes
+        # max_length == 0 means that no limit will be enforced.
+        # The caller is responsible for setting the right value when limit must be enforced.
 
         if frame.msg_type == WSMsgType.CONTINUATION:
             if frame.rsv1:
@@ -175,16 +175,21 @@ class _PerMessageDeflate:
                 self._decoder = _zlib_decompressobj(wbits=self.remote_max_window_bits)
 
         try:
-            data = self._decoder.decompress(frame.get_payload_as_memoryview(), max_length)
+            data: bytes = self._decoder.decompress(frame.get_payload_as_memoryview(), max_length)
             if max_length > 0:
                 max_length -= len(data)
 
-                if self._decoder.unconsumed_tail:
-                    raise WSProtocolError(WSCloseCode.MESSAGE_TOO_BIG,
-                                          "message too big")
+                if max_length == 0:
+                    if self._decoder.unconsumed_tail:
+                        raise WSProtocolError(WSCloseCode.MESSAGE_TOO_BIG,
+                                              "message too big")
+
+                    # also limit the output of decompressing empty uncompressed block
+                    # if this is FIN frame
+                    max_length = 1
 
             if frame.fin:
-                data2 = self._decoder.decompress(_empty_uncompressed_block, max_length)
+                data2: bytes = self._decoder.decompress(_empty_uncompressed_block, max_length)
                 if data2:
                     data += data2
         except zlib.error as exc:
@@ -411,9 +416,13 @@ class ConnectionBase(WSListener):  # type: ignore[misc]
 
         payload: bytes
         if self._permessage_deflate is not None:
-            remaining = 0 if self._max_message_size == 0 else (
-                max(self._max_message_size - self._incoming_message_size, 0))
-            payload = self._permessage_deflate.decode_frame(frame, remaining)
+            zlib_limit: cython.Py_ssize_t = 0
+
+            if self._max_message_size > 0:
+                # max(..., 1), because 0 means "no limit" for zlib
+                zlib_limit = max(self._max_message_size - self._incoming_message_size, 1)
+
+            payload = self._permessage_deflate.decode_frame(frame, zlib_limit)
         else:
             payload = frame.get_payload_as_bytes()
 

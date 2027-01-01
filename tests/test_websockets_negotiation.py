@@ -274,6 +274,42 @@ async def test_permessage_deflate_recv_streaming_from_upstream_server():
             assert fragments == chunks + [b""]
 
 
+async def test_compressed_continuation_stays_bounded_at_message_limit():
+    codec = _PerMessageDeflate.from_response_header("permessage-deflate")
+    limits = []
+
+    class RecordingDeflate(_PerMessageDeflate):
+        def decode_frame(self, frame, max_length):
+            limits.append(max_length)
+            return codec.decode_frame(frame, max_length)
+
+    connection = websockets.ClientConnection(
+        request=websockets.Request("/", CIMultiDict()),
+        response=websockets.Response(101, "Switching Protocols", CIMultiDict(), b""),
+        subprotocol=None,
+        permessage_deflate=RecordingDeflate(),
+        ping_interval=None,
+        ping_timeout=None,
+        close_timeout=None,
+        max_queue=None,
+        write_limit=32768,
+        max_message_size=64,
+        max_frame_size=64,
+        logger=None,
+    )
+
+    first = bytes(codec.encode_frame(picows.WSMsgType.BINARY, b"a" * 64, False))
+    last = bytes(codec.encode_frame(picows.WSMsgType.CONTINUATION, b"b" * 1024, True))
+    transport = picows.WSTransport.__new__(picows.WSTransport)
+    connection.on_ws_frame(transport, _make_test_ws_frame(picows.WSMsgType.BINARY, first, fin=False, rsv1=True))
+    with pytest.raises(picows.WSProtocolError, match="message too big"):
+        connection.on_ws_frame(
+            transport, _make_test_ws_frame(picows.WSMsgType.CONTINUATION, last, fin=True, rsv1=False)
+        )
+
+    assert limits == [64, 1]
+
+
 async def test_compressed_message_exceeding_max_size_closes_connection():
     async def handler(ws):
         await ws.send("a" * 10000)
