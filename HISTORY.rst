@@ -5,6 +5,11 @@ picows Release History
    :depth: 1
    :local:
 
+2.3.3 ()
+------------------
+
+* GHSA-wq7p-636g-w282: Decompression bomb bypasses max_size in picows.websockets (memory exhaustion)
+
 2.3.2 (2026-11-25)
 ------------------
 
