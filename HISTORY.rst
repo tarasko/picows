@@ -8,7 +8,8 @@ picows Release History
 2.3.3 ()
 ------------------
 
-* GHSA-wq7p-636g-w282: Decompression bomb bypasses max_size in picows.websockets (memory exhaustion)
+* GHSA-wq7p-636g-w282: Fix decompression bomb bypasses max_size in picows.websockets (memory exhaustion)
+* GHSA-q78v-5jfx-688c: Fix ws_connect re-sends caller-supplied authentication headers to a different host when following a cross-origin HTTP redirect
 
 2.3.2 (2026-11-25)
 ------------------

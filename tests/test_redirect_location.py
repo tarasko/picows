@@ -1,3 +1,4 @@
+import logging
 import urllib.parse
 from http import HTTPStatus
 
@@ -8,6 +9,50 @@ import picows
 from picows import WSUpgradeResponse
 from picows.api import _maybe_handle_redirect
 from picows.url import parse_url
+from picows.websockets.asyncio.client import connect
+from tests.utils import ServerEchoListener, WSClient, WSServer
+
+
+@pytest.mark.parametrize('use_websockets_api', [False, True], ids=["base", "websockets"])
+async def test_redirect_headers(use_websockets_api, caplog):
+    headers = CIMultiDict([
+        ("Authorization", "secret-1"),
+        ("AUTHORIZATION", "secret-2"),
+        ("cookie", "secret-3"),
+        ("Proxy-Authorization", "secret-4"),
+        ("X-API-KEY", "secret-5"),
+        ("X-Other", "first"),
+        ("X-Other", "second"),
+    ])
+    original = list(headers.items())
+    received = []
+
+    def factory(request):
+        received.append(request.headers)
+        if request.path == b"/done":
+            return ServerEchoListener()
+        location = {b"/": "/next", b"/next": other.url + "back", b"/back": start.url + "done"}[request.path]
+        response = WSUpgradeResponse.create_redirect_response(HTTPStatus.FOUND, location)
+        return picows.WSUpgradeResponseWithListener(response, None)
+
+    caplog.set_level(logging.WARNING)
+    async with WSServer(factory) as start, WSServer(factory) as other:
+        if use_websockets_api:
+            async with connect(start.url, additional_headers=headers, proxy=None):
+                pass
+        else:
+            async with WSClient(start, extra_headers=headers):
+                pass
+
+    assert list(headers.items()) == original
+    assert len(received) == 4
+    for i, request_headers in enumerate(received):
+        for name in ("Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key"):
+            assert request_headers.getall(name, []) == (headers.getall(name) if i < 2 else [])
+        assert request_headers.getall("X-Other") == ["first", "second"]
+    assert [r.message for r in caplog.records if r.levelno == logging.WARNING] == [
+        "Removed headers on cross-origin redirect: Authorization, Cookie, Proxy-Authorization, X-Api-Key"
+    ]
 
 
 async def test_url_non_ascii():
