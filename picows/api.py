@@ -29,7 +29,7 @@ else:
 
 WSLoggerLike = Union[str, Logger, _WSLoggerAdapter, None]
 
-_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization")
+_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key")
 
 _HAS_AIOFASTNET = False
 try:
@@ -153,10 +153,10 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
         ``url`` instead of adding a second ``Host`` header. Header names are
         matched case-insensitively.
         When a redirect changes the scheme, host, or effective port, picows
-        removes all instances of ``Authorization``, ``Cookie``, and
-        ``Proxy-Authorization`` for the rest of the redirect chain and logs
-        a warning if any were removed. Other headers, including ``X-Api-Key``,
-        are forwarded. Set ``max_redirects=0`` to protect custom credentials.
+        removes all instances of ``Authorization``, ``Cookie``, ``Proxy-Authorization``,
+        and ``X-Api-Key`` for the rest of the redirect chain and logs a warning
+        if any were removed. Other headers are forwarded. Set ``max_redirects=0``
+        to protect credentials in other custom headers.
     :param max_redirects:
         * How many times we can follow HTTP redirects. Set to 0 in order to disable redirects.
     :param proxy:

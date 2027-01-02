@@ -20,7 +20,7 @@ async def test_redirect_headers(use_websockets_api, caplog):
         ("AUTHORIZATION", "secret-2"),
         ("cookie", "secret-3"),
         ("Proxy-Authorization", "secret-4"),
-        ("X-Api-Key", "custom"),
+        ("X-API-KEY", "secret-5"),
         ("X-Other", "first"),
         ("X-Other", "second"),
     ])
@@ -47,12 +47,11 @@ async def test_redirect_headers(use_websockets_api, caplog):
     assert list(headers.items()) == original
     assert len(received) == 4
     for i, request_headers in enumerate(received):
-        for name in ("Authorization", "Cookie", "Proxy-Authorization"):
+        for name in ("Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key"):
             assert request_headers.getall(name, []) == (headers.getall(name) if i < 2 else [])
-        assert request_headers["X-Api-Key"] == "custom"
         assert request_headers.getall("X-Other") == ["first", "second"]
     assert [r.message for r in caplog.records if r.levelno == logging.WARNING] == [
-        "Removed headers on cross-origin redirect: Authorization, Cookie, Proxy-Authorization"
+        "Removed headers on cross-origin redirect: Authorization, Cookie, Proxy-Authorization, X-Api-Key"
     ]
 
 
