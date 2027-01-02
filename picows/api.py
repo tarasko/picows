@@ -6,6 +6,8 @@ from logging import Logger, LoggerAdapter, getLogger
 from ssl import SSLContext
 from typing import Any, Awaitable, Callable, Optional, Union, cast, TYPE_CHECKING
 
+from multidict import CIMultiDict
+
 from .proxy import (ConnectedTransport, WSSocketFactory,
                     connect_through_optional_proxy)
 from .common import (WSHeadersLike, WSUpgradeRequest, WSUpgradeResponse,
@@ -26,6 +28,8 @@ else:
     _WSLoggerAdapter = LoggerAdapter
 
 WSLoggerLike = Union[str, Logger, _WSLoggerAdapter, None]
+
+_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization")
 
 _HAS_AIOFASTNET = False
 try:
@@ -148,6 +152,11 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
         ``Host`` is treated specially: it replaces the value generated from
         ``url`` instead of adding a second ``Host`` header. Header names are
         matched case-insensitively.
+        When a redirect changes the scheme, host, or effective port, picows
+        removes all instances of ``Authorization``, ``Cookie``, and
+        ``Proxy-Authorization`` for the rest of the redirect chain and logs
+        a warning if any were removed. Other headers, including ``X-Api-Key``,
+        are forwarded. Set ``max_redirects=0`` to protect custom credentials.
     :param max_redirects:
         * How many times we can follow HTTP redirects. Set to 0 in order to disable redirects.
     :param proxy:
@@ -287,6 +296,16 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
             return ws_protocol.transport, ws_protocol.listener
         except WSHandshakeError as exc:
             new_parsed_url = _maybe_handle_redirect(exc, parsed_url, max_redirects)
+            if extra_headers and (
+                parsed_url.scheme != new_parsed_url.scheme
+                or parsed_url.host != new_parsed_url.host
+                or parsed_url.port != new_parsed_url.port
+            ):
+                headers = CIMultiDict(extra_headers)
+                removed = [name for name in _CREDENTIAL_HEADERS if headers.popall(name, None)]
+                if removed:
+                    logger.warning("Removed headers on cross-origin redirect: %s", ", ".join(removed))
+                extra_headers = headers
             logger.info("%s replied with HTTP redirect to %s, (status = %s)",
                         parsed_url.url, new_parsed_url.url, exc.response.status) # type: ignore [union-attr]
             parsed_url = new_parsed_url
