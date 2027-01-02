@@ -5,6 +5,9 @@ from typing import Optional
 from .common import (WSUpgradeRequest, WSUpgradeResponse, WSBuffer)
 
 
+def _validate_http_header(name: str, value: str) -> tuple[str, str]: ...
+
+
 class WSMsgType(Enum):
     CONTINUATION = 0x0
     TEXT = 0x1
