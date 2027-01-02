@@ -6,12 +6,10 @@ from logging import Logger, LoggerAdapter, getLogger
 from ssl import SSLContext
 from typing import Any, Awaitable, Callable, Optional, Union, cast, TYPE_CHECKING
 
-from multidict import CIMultiDict
-
 from .proxy import (ConnectedTransport, WSSocketFactory,
                     connect_through_optional_proxy)
 from .common import (WSHeadersLike, WSUpgradeRequest, WSUpgradeResponse,
-                     WSUpgradeResponseWithListener, WSHandshakeError)
+                     WSUpgradeResponseWithListener, WSHandshakeError, prepare_extra_headers)
 from .picows import (WSListener, WSTransport, WSAutoPingStrategy,   # type: ignore [attr-defined]
                      WSProtocol)
 from .url import parse_url, WSParsedURL
@@ -148,7 +146,9 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
     :param max_frame_size:
         * Maximum allowed frame size. Disconnect will be initiated if client receives a frame that is bigger than max size.
     :param extra_headers:
-        Arbitrary HTTP headers to add to the handshake request.
+        Additional HTTP headers to send in the handshake request.
+        Invalid HTTP token names and values containing ASCII control characters
+        other than horizontal tab raise ``ValueError`` before connecting.
         ``Host`` is treated specially: it replaces the value generated from
         ``url`` instead of adding a second ``Host`` header. Header names are
         matched case-insensitively.
@@ -206,6 +206,7 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
     kwargs.pop('zero_copy_unsafe_ssl_write', None)
 
     logger = _resolve_logger(logger_name, "client")
+    headers = prepare_extra_headers(extra_headers)
     parsed_url = parse_url(url)
     parsed_proxy_url = parse_url(proxy, False) if proxy is not None else None
     loop = asyncio.get_running_loop()
@@ -243,7 +244,7 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
                 auto_ping_strategy,
                 enable_auto_pong,
                 max_frame_size,
-                extra_headers,
+                headers,
                 read_buffer_init_size
             )
 
@@ -296,16 +297,14 @@ async def ws_connect(ws_listener_factory: WSListenerFactory, # type: ignore [no-
             return ws_protocol.transport, ws_protocol.listener
         except WSHandshakeError as exc:
             new_parsed_url = _maybe_handle_redirect(exc, parsed_url, max_redirects)
-            if extra_headers and (
+            if headers and (
                 parsed_url.scheme != new_parsed_url.scheme
                 or parsed_url.host != new_parsed_url.host
                 or parsed_url.port != new_parsed_url.port
             ):
-                headers = CIMultiDict(extra_headers)
                 removed = [name for name in _CREDENTIAL_HEADERS if headers.popall(name, None)]
                 if removed:
                     logger.warning("Removed headers on cross-origin redirect: %s", ", ".join(removed))
-                extra_headers = headers
             logger.info("%s replied with HTTP redirect to %s, (status = %s)",
                         parsed_url.url, new_parsed_url.url, exc.response.status) # type: ignore [union-attr]
             parsed_url = new_parsed_url

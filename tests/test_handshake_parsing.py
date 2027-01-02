@@ -459,3 +459,39 @@ def test_parse_upgrade_response_rejects_invalid_accept_header(accept: Optional[b
     assert exc_info.value.name == "Sec-WebSocket-Accept"
     expected_value = None if accept is None else accept.decode()
     assert exc_info.value.value == expected_value
+
+
+@pytest.mark.parametrize("name,value", [
+    ("", "value"),
+    ("Bad Name", "value"),
+    ("Bad:Name", "value"),
+    ("Bad\r\nName", "value"),
+    ("Náme", "value"),
+    ("Host", "a\r\nb"),
+    ("X-Test", "a\r"),
+    ("X-Test", "\nb"),
+    ("X-Test", "a\x00b"),
+    ("X-Test", "a\x1fb"),
+    ("X-Test", "a\x7fb"),
+])
+async def test_invalid_outgoing_headers(name, value):
+    def unexpected_socket_factory(url):
+        pytest.fail("Headers must be validated before opening a socket")
+
+    with pytest.raises(ValueError, match="Invalid HTTP header"):
+        await picows.ws_connect(picows.WSListener, "ws://localhost", extra_headers={name: value},
+                                socket_factory=unexpected_socket_factory)
+
+    with pytest.raises(ValueError, match="Invalid HTTP header"):
+        picows.WSUpgradeResponse.create_101_response([(name, value)])
+
+    response = picows.WSUpgradeResponse.create_ok_response()
+    response.headers[name] = value
+    with pytest.raises(ValueError, match="Invalid HTTP header"):
+        response.to_bytes()
+
+
+def test_valid_outgoing_headers():
+    name = "X-!#$%&'*+-.^_`|~09"
+    response = picows.WSUpgradeResponse.create_ok_response(extra_headers=[(name, "a\tb"), (name, "")])
+    assert f"{name}: a\tb\r\n{name}: \r\n".encode() in response.to_bytes()

@@ -26,7 +26,7 @@ from .common import (PICOWS_DEBUG_LL, WSUpgradeRequest, WSUpgradeResponse,
                      WSUpgradeResponseWithListener,
                      WSHandshakeError, WSInvalidMessageError, WSInvalidStatusError,
                      WSInvalidHeaderError, WSInvalidUpgradeError,
-                     WSProtocolError, add_extra_headers)
+                     WSProtocolError, add_header)
 
 
 cdef:
@@ -300,6 +300,20 @@ cdef inline bint _is_valid_http_field_value(bytes value):
         return False
 
     return True
+
+
+def _validate_http_header(name, value):
+    if not isinstance(name, str) or not isinstance(value, str):
+        raise TypeError("extra_headers key/value must be str types")
+
+    # Use plain strings so formatting cannot change the validated contents.
+    name = str.__str__(name)
+    value = str.__str__(value)
+    if not _is_http_token(name.encode()):
+        raise ValueError("Invalid HTTP header name")
+    if not _is_valid_http_field_value(value.encode()):
+        raise ValueError("Invalid HTTP header value")
+    return name, value
 
 
 cdef inline NoResult _parse_http_headers(list lines, Py_ssize_t start_idx,
@@ -1133,7 +1147,8 @@ cdef class WSTransport:
             ("Sec-WebSocket-Version", "13"),
             ("Sec-WebSocket-Key", websocket_key_b64.decode()),
         ])
-        add_extra_headers(request.headers, extra_headers)
+        for name, value in extra_headers.items():
+            add_header(request.headers, name, value)
 
         headers = "\r\n".join(f"{k}: {v}" for k, v in request.headers.items()).encode()
 

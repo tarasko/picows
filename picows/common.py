@@ -16,18 +16,22 @@ class WSError(Exception):
     pass
 
 
-def add_extra_headers(headers: CIMultiDict[str], extra_headers: Optional[WSHeadersLike]) -> None:
-    if extra_headers:
-        sequence = extra_headers.items() if hasattr(extra_headers,
-                                                    "items") else extra_headers
-        for k, v in sequence:
-            if not isinstance(k, str) or not isinstance(v, str):
-                raise TypeError("extra_headers key/value must be str types")
+def add_header(headers: CIMultiDict[str], name: str, value: str) -> None:
+    if name.lower() == "host":
+        headers[name] = value
+    else:
+        headers.add(name, value)
 
-            if k.lower() == "host":
-                headers[k] = v
-            else:
-                headers.add(k, v)
+
+def prepare_extra_headers(extra_headers: Optional[WSHeadersLike]) -> CIMultiDict[str]:
+    from .picows import _validate_http_header
+
+    headers: CIMultiDict[str] = CIMultiDict()
+    if extra_headers is not None:
+        sequence = extra_headers.items() if hasattr(extra_headers, "items") else extra_headers
+        for name, value in sequence:
+            add_header(headers, *_validate_http_header(name, value))
+    return headers
 
 
 class WSUpgradeRequest:
@@ -59,8 +63,7 @@ class WSUpgradeResponse:
         self = WSUpgradeResponse()
         self.version = b"HTTP/1.1"
         self.status = HTTPStatus.OK
-        self.headers = CIMultiDict()
-        add_extra_headers(self.headers, extra_headers)
+        self.headers = prepare_extra_headers(extra_headers)
         if "Content-Type" not in self.headers:
             self.headers["Content-Type"] = "text/plain; charset=utf-8"
         self.body = body
@@ -86,8 +89,7 @@ class WSUpgradeResponse:
         self = WSUpgradeResponse()
         self.version = b"HTTP/1.1"
         self.status = HTTPStatus(status)
-        self.headers = CIMultiDict()
-        add_extra_headers(self.headers, extra_headers)
+        self.headers = prepare_extra_headers(extra_headers)
         self.body = body
 
         return self
@@ -111,8 +113,7 @@ class WSUpgradeResponse:
         self = WSUpgradeResponse()
         self.version = b"HTTP/1.1"
         self.status = HTTPStatus(status)
-        self.headers = CIMultiDict()
-        add_extra_headers(self.headers, extra_headers)
+        self.headers = prepare_extra_headers(extra_headers)
         self.headers["Location"] = location
         self.body = None
 
@@ -129,14 +130,15 @@ class WSUpgradeResponse:
         self = WSUpgradeResponse()
         self.version = b"HTTP/1.1"
         self.status = HTTPStatus.SWITCHING_PROTOCOLS
-        self.headers = CIMultiDict()
-        add_extra_headers(self.headers, extra_headers)
+        self.headers = prepare_extra_headers(extra_headers)
         self.headers["Connection"] = "upgrade"
         self.headers["Upgrade"] = "websocket"
         self.body = None
         return self
 
     def to_bytes(self) -> bytearray:
+        from .picows import _validate_http_header
+
         response_bytes = bytearray()
         response_bytes += b"%b %d %b\r\n" % (self.version, self.status.value, self.status.phrase.encode())
 
@@ -145,8 +147,10 @@ class WSUpgradeResponse:
                 self.headers.add("Content-Type", "text/plain")
             self.headers.add("Content-Length", f"{len(self.body):d}")
 
-        for k, v in self.headers.items():
-            response_bytes += f"{k}: {v}\r\n".encode()
+        # Headers may have been modified after construction.
+        for name, value in self.headers.items():
+            name, value = _validate_http_header(name, value)
+            response_bytes += f"{name}: {value}\r\n".encode()
 
         response_bytes += b"\r\n"
         if self.body:

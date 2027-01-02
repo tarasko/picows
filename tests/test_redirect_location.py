@@ -13,8 +13,8 @@ from picows.websockets.asyncio.client import connect
 from tests.utils import ServerEchoListener, WSClient, WSServer
 
 
-@pytest.mark.parametrize('use_websockets_api', [False, True], ids=["base", "websockets"])
-async def test_redirect_headers(use_websockets_api, caplog):
+@pytest.mark.parametrize("api", ["core", "iterator", "websockets"])
+async def test_redirect_headers(api, caplog):
     headers = CIMultiDict([
         ("Authorization", "secret-1"),
         ("AUTHORIZATION", "secret-2"),
@@ -37,11 +37,12 @@ async def test_redirect_headers(use_websockets_api, caplog):
 
     caplog.set_level(logging.WARNING)
     async with WSServer(factory) as start, WSServer(factory) as other:
-        if use_websockets_api:
+        if api == "websockets":
             async with connect(start.url, additional_headers=headers, proxy=None):
                 pass
         else:
-            async with WSClient(start, extra_headers=headers):
+            extra_headers = iter(headers.items()) if api == "iterator" else headers
+            async with WSClient(start, extra_headers=extra_headers):
                 pass
 
     assert list(headers.items()) == original
